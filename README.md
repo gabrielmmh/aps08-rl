@@ -34,7 +34,7 @@ A política aprendida em 5x5 não transfere para 10x10. O motivo é uma combina�
 
 Surgiu uma quarta hipótese durante o trabalho, que descrevo nas seções de Análise:
 
-- **H4 — credit assignment do fechamento das últimas células.** *Credit assignment* aqui é o problema clássico de RL: o reward sinaliza "falta fechar" só pelo bônus terminal (+10) — uma diferença que, sob γ=0.99 e episódios de 500-1000 steps, fica tão diluída no rollout que o agente nunca aprende que essas últimas 3-15 células fora da janela valem o esforço de retornar. Resultado empírico: o agente cobre 94-99% das células em média (em quase todas as configs e tamanhos, exceto recurrent), mas trava em 64-86% em "fração de episódios fechados completamente". O gargalo é o final do episódio, não o início.
+- **H4 — credit assignment do fechamento das últimas células.** *Credit assignment* aqui é o problema clássico de RL: o reward sinaliza "falta fechar" só pelo bônus terminal (+10), e a step penalty (−0.1) imediata desincentiva o desvio para fechar essas células — sob γ=0.99 e episódios de 500-1000 steps, a diferença fica tão diluída no rollout que o agente nunca aprende que essas últimas 3-15 células fora da janela valem o esforço de retornar. Resultado empírico: o agente cobre 94-99% das células em média na maioria das configs e tamanhos (exceções: `curriculum_recurrent`/`recurrent_v2` em quase tudo, e `mapcnn_bc_pbrs` treinado em 20x20, que cai pra 77-94%), mas trava em 64-86% em "fração de episódios fechados completamente". O gargalo é o final do episódio, não o início.
 
 ## Estratégias Investigadas
 
@@ -54,7 +54,7 @@ Comparei nove configurações; todas usam PPO ou variantes, e as diferenças est
 
 Detalhes completos de cada config nas seções [Configurações](#configurações), [Curvas de Aprendizado](#curvas-de-aprendizado) e [Resultados de Inferência](#resultados-de-inferência) abaixo. Convenções terminológicas usadas em todo o relatório:
 
-- **fronteira**: célula livre vista mas não-visitada (a borda do mapa conhecido pelo agente). Aparece em três contextos distintos no relatório, sempre com o mesmo significado de célula: (1) o `FrontierAgent` scripted (não-RL) toma a ação de andar até a fronteira mais próxima via BFS; (2) a feature `frontier` do `maskable_frontier_pbrs` *informa* direção/distância ao agente, que continua escolhendo a ação via política PPO; (3) o "frontier scripted" usado como referência nas tabelas é simplesmente o `FrontierAgent`.
+- **fronteira**: célula livre vista mas não-visitada (a borda do mapa conhecido pelo agente). Aparece em três contextos distintos no relatório: (1) o `FrontierAgent` scripted (não-RL) toma a ação de andar até a fronteira mais próxima via BFS; (2) a feature `frontier` do `maskable_frontier_pbrs` *informa* direção/distância ao agente, que continua escolhendo a ação via política PPO; (3) o "frontier scripted" usado como referência nas tabelas é simplesmente o `FrontierAgent`.
 - **drift do PPO**: ao longo de muitos updates (especialmente em fases longas como 20x20 com 2M+ timesteps), a política se afasta do ponto inicial — seja a BC ou o checkpoint da fase anterior do curriculum — e perde competência adquirida. Mecanismo: o crítico recém-carregado fica mal-calibrado pra escala de retornos da nova fase, e a advantage estimation produz gradient que empurra a política pra fora da região de parâmetros que vinha funcionando. Visível empiricamente como avg coverage caindo entre fases ou full coverage rate colapsando após uma fase longa.
 
 As cinco primeiras configs rodaram com 3 seeds (0, 1, 2). As quatro últimas (`mapcnn_bc_pbrs`, `maskable_v3`, `maskable_bc_kl`, `maskable_frontier_pbrs`) rodaram com apenas o seed 0, porque cada uma leva 3-8h por seed e o sinal diagnóstico do seed 0 já era forte o suficiente para decidir o próximo passo dentro do orçamento de tempo da APS.
@@ -104,7 +104,7 @@ python -m broom.run_experiments --configs maskable_frontier_pbrs
 
 Os baselines clássicos (frontier-based, boustrophedon) só rodam inferência: `python -m broom.run_scripted`.
 
-O `run_experiments.py` é resumível: pula combinações cujo modelo já existe em `results/models/`. Para treinar sem rodar inferência, adiciono `--skip-inference`. Os testes ficam em `tests/` e rodam com `pytest tests/ -q` (79 testes).
+`run_experiments.py` é resumível (pula modelos já em `results/models/`); `--skip-inference` treina sem avaliar. Testes: `pytest tests/ -q` (79).
 
 ## Configurações
 
@@ -135,12 +135,12 @@ Hiperparâmetros principais (mantidos consistentes para isolar a estratégia tes
 | Observação (`maskable_v3`, `maskable_bc_kl`) | enriched 5x5 + features de direção/distância + `action_masks()` |
 | Observação (`maskable_frontier_pbrs`) | enriched + `visited_pooled` (2×8×8 max-pool da trajetória, resolução fixa F=8) + `frontier` (3 dims, direção e distância BFS) + `progress` (count_steps/max_steps) + `action_masks()` |
 | Reward (`maskable_v3`, `maskable_bc_kl`, `maskable_frontier_pbrs`, treino) | terminal full coverage **+60** (era +10), truncation **0** (era −5), step penalty 0 quando coverage ≥ 0.80; eval usa o reward upstream |
-| Value-head reset (`maskable_frontier_pbrs`, transição entre fases) | reinicialização ortogonal do `policy.value_net` ao carregar checkpoint da fase anterior; mantém policy + features (Igl 2021, Wolczyk 2024) |
+| Value-head reset (`maskable_frontier_pbrs`, transição entre fases) | reinicialização ortogonal do `policy.value_net` (o crítico do PPO) ao carregar checkpoint da fase anterior; mantém policy + features. Estimativas mal-calibradas da fase anterior empurrariam a política pra fora da região aprendida — o reset força o crítico a recalibrar antes de gerar gradient (Igl 2021, Wolczyk 2024) |
 | Warm-start (`mapcnn_bc_pbrs`, fase 5x5) | BC do `FrontierAgent` (~75k pares (s, a), 10 épocas, 97.9% acc) |
 | Warm-start (`maskable_bc_kl`, fase 5x5) | BC do `FrontierAgent` no env V3 (~22k pares (s, a), 10 épocas, ~95% acc) |
 | KL anchor (`maskable_bc_kl`, treino) | `λ · KL(π ‖ π_BC_frozen)`; λ linear 1.0 → 0.05 ao longo dos 3.1M timesteps cumulativos |
 | PBRS (`mapcnn_bc_pbrs`, treino) | Φ = ratio de cobertura, F = γΦ' − Φ; magnitude per-step ~0.001 (efetivamente ruído) |
-| PBRS (`maskable_frontier_pbrs`, treino) | Φ = −d_BFS(agente, fronteira)/diâmetro, F = γΦ' − Φ; magnitude per-step ~±0.05 (Jonnarth et al. ICML 2024). BFS sobre terreno conhecido, preserva observabilidade parcial |
+| PBRS (`maskable_frontier_pbrs`, treino) | Φ = −d_BFS(agente, fronteira)/diâmetro, F = γΦ' − Φ; diâmetro = maior distância BFS no grid (normaliza Φ para [−1, 0]). Magnitude per-step ~±0.05 (Jonnarth et al. ICML 2024). BFS sobre terreno conhecido, preserva observabilidade parcial |
 | Seeds | 0, 1, 2 (1 seed apenas em `mapcnn_bc_pbrs`, `maskable_v3`, `maskable_bc_kl`, `maskable_frontier_pbrs`) |
 | Episódios de inferência | 100 (política estocástica, `deterministic=False`) |
 
@@ -170,7 +170,7 @@ Comportamento parecido com curriculum, mas com a observação 5x5 + features de 
 
 A hipótese de memória foi testada em duas configurações distintas, separadas para deixar claro o que cada uma testa.
 
-A primeira (`curriculum_recurrent`, LSTM 64, n_steps 128, CPU) levou ~2.5h por seed mas resultou num colapso: LSTM 64 com rollouts de 128 steps não converge para nenhuma estratégia útil em 10x10 ou 20x20.
+A primeira (`curriculum_recurrent`, LSTM 64, n_steps 128, CPU) levou ~2.5h por seed e ainda assim colapsou: LSTM 64 com rollouts de 128 steps não converge para nenhuma estratégia útil em 10x10 ou 20x20.
 
 ![recurrent CPU](results/plots/learning_curve_curriculum_recurrent.png)
 
@@ -188,7 +188,7 @@ A curva começa em reward já alto porque a BC inicializa o policy network. 5x5 
 
 ![maskable_v3](results/plots/learning_curve_maskable_v3.png)
 
-A calibração do terminal +60 vem de Theile et al. (arXiv 2309.03157): pra o bônus dominar a soma das step penalties sob γ=0.999, B ≥ (0.1·500+5)/0.95 ≈ 58 (adotei +60 com margem). Action masking elimina ruído de ações inválidas (Huang & Ontañón, arXiv 2006.14171). Essa config destrava o teto histórico de 77% no 10x10, subindo para 84% raw / 92.3% sobre solucionáveis.
+A calibração do terminal +60 vem de Theile et al. (arXiv 2309.03157). Para o bônus dominar a soma das penalidades acumuladas sob γ=0.999, é preciso B ≥ (step_penalty · max_steps + |truncation_penalty|) / γ̃ = (0.1·500 + 5) / 0.95 ≈ 58 — adotei +60 com margem. Action masking elimina ruído de ações inválidas (Huang & Ontañón, arXiv 2006.14171). Essa config destrava o teto histórico de 77% no 10x10, subindo para 84% raw / 92.3% sobre solucionáveis.
 
 ### Maskable PPO + BC + KL anchor
 
@@ -204,7 +204,7 @@ Curva no 20x20 sobe estável de +14 (cold start) pra ~+250 ao longo dos 4M times
 
 ## Resultados de Inferência
 
-100 episódios por modelo, política estocástica. Cada modelo treinado num tamanho é avaliado nos três; a diagonal é a "nativa" e off-diagonais medem generalização. Os 5 primeiros configs reportam média sobre 3 seeds; os 4 últimos (1 seed cada), seed 0 direto.
+100 episódios por modelo, política estocástica. Cada modelo treinado num tamanho é avaliado nos três; a diagonal é a "nativa" e off-diagonais medem generalização.
 
 ### Baseline
 
@@ -282,7 +282,7 @@ Avg coverage:
 | 10x10 | 96.6% | **88.0%** | 69.7% |
 | 20x20 | 98.5% | 95.6% | **86.2%** |
 
-O recurrent regrediu em quase todas as células comparado ao baseline. O 10x10 native colapsou de 64.3% para 1.3%, e o 5x5 → 10x10 zerou. A avg coverage continua razoável (56-98% se incluir cells 5x5→20x20 e 10x10→20x20, onde a cobertura cai abaixo de 70%; 84-98% nas demais), então o agente ainda explora, só não fecha a cobertura.
+O recurrent regrediu em quase todas as células comparado ao baseline. O 10x10 native colapsou de 64.3% para 1.3%, e o 5x5 → 10x10 zerou. A avg coverage fica em 85-98% nas células dentro do tamanho de treino, e cai pra 56-70% só nas transferências para 20x20 — o agente ainda explora, só não fecha a cobertura.
 
 ### Curriculum + RecurrentPPO (GPU, LSTM 256, n_steps 512)
 
@@ -384,7 +384,7 @@ Avg coverage:
 
 Esta é a config decisiva — **rompeu o teto do 20x20 native que travou todas as configs anteriores em ~0% raw**. A descrição completa dos quatro pilares está na seção [Análise / Hipótese 4](#análise) abaixo, junto com a leitura comparativa.
 
-A célula mais surpreendente é a transferência cross-grid: o **modelo treinado APENAS em 5x5 já atinge 73% raw / 93.6% solucionáveis no 20x20**, sem nunca ter visto o tamanho. Sinal forte da `visited_pooled` em resolução fixa F=8 — política aprendida em escala pequena transfere quase direto. Treinar mais (no 10x10 e 20x20) refina pra 96.2% solucionáveis no 20x20 native — match quase exato com o frontier scripted (100%).
+A célula mais surpreendente é a transferência cross-grid: o **modelo treinado APENAS em 5x5 já atinge 73% raw / 93.6% solucionáveis no 20x20**, sem nunca ter visto o tamanho. Sinal forte da `visited_pooled` em resolução fixa F=8 (a trajetória é max-pool num grid 8×8, independente do tamanho real do mapa) — features aprendidas em 5x5 mantêm a mesma geometria de input em 20x20, então a política transfere quase direto. Treinar mais (no 10x10 e 20x20) refina pra 96.2% solucionáveis no 20x20 native — match quase exato com o frontier scripted (100%).
 
 ## Análise
 
@@ -425,7 +425,7 @@ Cada uma das quatro hipóteses se mapeia num resultado:
 
 **H3 — o agente esquece as células visitadas que ficaram fora da janela atual.** Testada com `RecurrentPPO`. A primeira tentativa (LSTM 64, n_steps 128, CPU) colapsou — 10x10 native foi a 1.3%. A segunda (LSTM 256, n_steps 512, GPU) confirmou que parte do colapso era subdimensionamento — 10x10 sobe pra 10% — mas ainda muito abaixo do enriched (77.3%). Memória **explícita estruturada** (a `visited_pooled` na H4) acabou sendo o substituto certo para LSTM.
 
-**H4 — credit assignment do fechamento das últimas células.** O agente explora bem (avg coverage chega a 94-99% em quase todas as configs e tamanhos, exceto recurrent), mas full coverage rate trava em 64-86% — as últimas 3-15 células fora da janela ficam pra trás. Quatro tentativas atacaram esse problema; cada uma diagnostica um aspecto diferente:
+**H4 — credit assignment do fechamento das últimas células.** O agente explora bem (avg coverage chega a 94-99% na maioria das configs e tamanhos; exceções principais: as duas configs recurrent, e `mapcnn_bc_pbrs` treinado em 20x20, que cai pra 77-94%), mas full coverage rate trava em 64-86% — as últimas 3-15 células fora da janela ficam pra trás. Quatro tentativas atacaram esse problema; cada uma diagnostica um aspecto diferente:
 
 | Tentativa | Componente novo | 10x10 native (raw / solv) | 20x20 native (raw / solv) | Veredito |
 |---|---|---|---|---|
@@ -434,9 +434,7 @@ Cada uma das quatro hipóteses se mapeia num resultado:
 | `maskable_bc_kl` | + KL anchor pra BC frozen | 86 / 94.5 | 1 / 1.3 | melhor 10x10 RL puro até então; KL anchor preserva BC mas não destrava closing |
 | **`maskable_frontier_pbrs`** | memória `visited_pooled` + feature `frontier` + PBRS distance + value-head reset | **89 / 97.8** | **75 / 96.2** | **destrava 20x20**; quase match com frontier scripted |
 
-A configuração decisiva combina quatro componentes que atacam os três gargalos remanescentes: (a) `visited_pooled` (2×8×8 max-pool fixo) substitui hidden state recorrente e transfere bem cross-grid; (b) feature `frontier` via BFS sempre orienta a ação, mesmo quando a janela 5×5 está toda visitada; (c) PBRS distance-based (Φ = −d_BFS/diâmetro) com magnitude ~±0.05/step, vs ~0.001 do PBRS antigo (Jonnarth et al. ICML 2024); (d) reset do value head a cada transição de fase do curriculum impede o crítico de empurrar a política pra fora da região de parâmetros que vinha funcionando (Igl 2021, Wolczyk 2024).
-
-A leitura final: **a magnitude do PBRS importa tanto quanto a função potencial em si**. Ng-Harada-Russell (1999) garante que qualquer Φ preserva a política ótima, mas a velocidade de convergência depende criticamente da magnitude do gradient denso adicionado. Foi a combinação dos quatro pilares — não nenhum sozinho — que rompeu o teto do 20x20 que resistira a todas as tentativas anteriores.
+A leitura final: **a magnitude do PBRS importa tanto quanto a função potencial em si**. Ng-Harada-Russell (1999) garante que qualquer Φ preserva a política ótima, mas a velocidade de convergência depende criticamente da magnitude do gradient denso adicionado. Foi a combinação dos quatro pilares — `visited_pooled` + feature `frontier` + PBRS distance + value-head reset, descritos no veredito da última linha da tabela — que rompeu o teto do 20x20.
 
 ## Comparação com baselines clássicos
 
@@ -462,7 +460,7 @@ O `maskable_frontier_pbrs` praticamente fecha o gap pro frontier scripted em tod
 
 O boustrophedon mostra a importância dos obstáculos. Em 5x5 (3 obstáculos, 22 células livres), o zigzag basta — 94% de full coverage, igual ao frontier. Em 10x10 (12 obstáculos), o zigzag fica preso a cada poucas linhas e o fallback frontier não recupera bem (26%). Em 20x20 (48 obstáculos), o zigzag é virtualmente inútil (0% de fechamento). Para grids com densidade alta de obstáculos, o frontier-based é necessário; o zigzag puro só serve em mapas vazios ou quase.
 
-A diferença entre RL e frontier ficou pequena no resultado final. Em 5×5 o `maskable_frontier_pbrs` chega a 96% raw (vs 94% do frontier). Em 10×10, RL 89% raw vs frontier 86% raw, e 97.8% vs 100% sobre solucionáveis. Em 20×20 o RL fica 2pp abaixo do frontier raw (75% vs 77%) e 4pp abaixo sobre solucionáveis (96.2% vs 100%). O frontier ainda tem mais eficiência (avg steps menores), mas a competência de fechamento empata praticamente. O frontier não é solução RL — não generaliza para outros problemas (cada problema precisa de heurística codificada à mão), enquanto o RL em princípio escala para qualquer task com signal de reward. A APS pede uma estratégia RL e isso é o que entreguei; o frontier serve aqui como ponto de comparação útil pra entender que **chegamos próximos do teto teórico atingível sob observabilidade parcial**.
+A diferença entre RL e frontier ficou pequena no resultado final. Em 5×5 o `maskable_frontier_pbrs` chega a 96% raw (vs 94% do frontier). Em 10×10, RL 89% raw vs frontier 86% raw, e 97.8% vs 100% sobre solucionáveis. Em 20×20 o RL fica 2pp abaixo do frontier raw (75% vs 77%) e 4pp abaixo sobre solucionáveis (96.2% vs 100%). O frontier ainda tem mais eficiência (avg steps menores), mas a competência de fechamento empata praticamente — **chegamos próximos do teto teórico atingível sob observabilidade parcial**.
 
 ## Comparativo final
 
@@ -486,13 +484,11 @@ A leitura conjunta: em 5x5 quase todas as estratégias chegam a 91-97% de full c
 
 ## Bônus 20x20
 
-O enunciado oferece 1 ponto extra se a estratégia chegar próxima de 100% também em 20x20.
-
-**Atingi com RL puro: 75% raw / 96.2% sobre solucionáveis no 20x20 native** (config `maskable_frontier_pbrs`, seed 0). Pela leitura conservadora do enunciado (full coverage rate, que é a métrica citada ao descrever o baseline em `75/100`), 75% raw está acima dos `75/100` da referência. Pela métrica filtrada (descontando os 23% de mapas com células fisicamente ilhadas), 96.2% é "próximo de 100%" com folga. Por avg coverage, 99.6% — o agente visita 350 das 352 células livres em média.
+O enunciado oferece 1 ponto extra se a estratégia chegar próxima de 100% também em 20x20. **Atingi com RL puro: 75% raw / 96.2% sobre solucionáveis no 20x20 native** (`maskable_frontier_pbrs`, seed 0) — acima dos `75/100` (75 de 100 episódios fechados) que o enunciado cita como referência do baseline em raw, e "próximo de 100%" com folga na métrica filtrada (avg coverage 99.6%, ~350 das 352 células livres em média).
 
 A combinação dos quatro pilares (`visited_pooled` + feature `frontier` + PBRS distance + value-head reset) está descrita em [Análise / H4](#análise) acima — não repito aqui. O salto do `maskable_bc_kl` (1.3% solucionáveis) pro `maskable_frontier_pbrs` (96.2%) é quase 100×; cada peça individualmente tinha sido testada em configs anteriores e falhava sozinha, foi necessário combinar as quatro.
 
-A observabilidade parcial é estritamente preservada: a BFS pra fronteira opera apenas sobre `visited ∪ NOT seen_obstacles` (cells já observadas pela janela 5x5), com otimismo sob incerteza pras cells nunca observadas. A `visited_pooled` codifica apenas `self.visited` (subset do que `coverage_ratio` original já expõe). Em momento algum o agente acessa o conjunto global de obstáculos do mapa real. Tem teste explícito em `tests/test_v4_env.py::test_partial_observability_frontier_bfs_uses_only_seen_obstacles` validando isso.
+A observabilidade parcial é estritamente preservada: a BFS pra fronteira opera apenas sobre `visited ∪ NOT seen_obstacles` (cells já observadas pela janela 5x5); cells nunca observadas são tratadas como livres (otimismo sob incerteza, padrão em frontier exploration). A `visited_pooled` codifica apenas `self.visited` (subset do que `coverage_ratio` original já expõe). Em momento algum o agente acessa o conjunto global de obstáculos do mapa real. Tem teste explícito em `tests/test_v4_env.py::test_partial_observability_frontier_bfs_uses_only_seen_obstacles` validando isso.
 
 A comparação com as outras configs no 20x20 native está consolidada na coluna "20x20 native" da tabela em [Análise](#análise) — todas as outras configs RL ficam em 0-11.8% solucionáveis; só o `maskable_frontier_pbrs` chega aos 96.2%, contra 100% do frontier scripted.
 
@@ -502,13 +498,11 @@ Documento também no [Apêndice](#apêndice-experimento-híbrido-fora-do-escopo-
 
 A maior limitação prática foi o hardware: 8 GB de RAM, CPU 8 cores e uma GPU RTX 3060 6 GB. As 4 primeiras configs rodaram em CPU only; `curriculum_recurrent_v2`, `mapcnn_bc_pbrs`, `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs` rodaram na GPU. PPO usou `n_envs=4` em 5x5/10x10 e `n_envs=2` em 20x20. Cada seed em 20x20 leva 47-180 min nas configs com 2M timesteps, e ~8h no `maskable_frontier_pbrs` (4M timesteps). Orçamento total do estudo: ~46h de compute.
 
-Outra limitação foi rodar `mapcnn_bc_pbrs`, `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs` com apenas 1 seed cada, em vez das 3 seeds das primeiras configs. A decisão foi tomada porque cada seed dessas configs leva 3-8h, e o sinal diagnóstico do seed 0 já era forte o suficiente para decidir continuar ou pivotar dentro do orçamento de tempo. Para os 5 primeiros configs as 3 seeds estão presentes e produzem média ± std; para as últimas 4 o número é o do seed 0 (sem std), e a comparação com os 3-seed configs é honesta sobre essa assimetria. Os timesteps por fase ficaram fixos (300k/800k/2M) na maioria das configs, com override de 4M no 20x20 do `maskable_frontier_pbrs` justificado pela observação de que a curva de reward continuava subindo perto do final dos 2M.
-
-A descoberta dos mapas insolucionáveis (~6/14/23% em 5x5/10x10/20x20) muda a leitura honesta dos resultados: o teto teórico de full coverage rate é 94/86/77% (não 100%), e o frontier scripted bate exatamente esses tetos. Mantenho a métrica raw para comparabilidade com o baseline citado pelo enunciado, mas reporto a métrica filtrada (sobre solucionáveis) lado a lado para mostrar a competência efetiva.
+Outra limitação foi a assimetria de seeds (descrita na seção Estratégias): as 5 primeiras configs com 3 seeds e média ± std, as 4 últimas com seed 0 apenas. Os timesteps por fase ficaram fixos (300k/800k/2M) na maioria das configs, com override de 4M no 20x20 do `maskable_frontier_pbrs` justificado pela observação de que a curva de reward continuava subindo perto do final dos 2M.
 
 Em síntese das descobertas (detalhe em [Análise](#análise)): para coverage path planning sob observabilidade parcial, **estrutura na observação > memória explícita** (H2 destravou 5x5↔10x10 onde recorrente falhou); **reward shape e magnitude importam tanto quanto a forma do potencial** (terminal +60 destravou 10x10, e PBRS de ~0.05/step destravou 20x20 onde PBRS de ~0.001/step era ruído); e **o frontier scripted (100% sobre solucionáveis) ainda é o teto que o RL puro não atravessa em 20x20** — o `maskable_frontier_pbrs` chega a 96.2%, fechando praticamente o gap.
 
-Como trabalhos futuros, três direções valem investigação. Primeiro, treinar `maskable_v3` ou `maskable_bc_kl` direto no 20x20 sem curriculum, hipotetizando que o curriculum 5 → 10 → 20 do PPO derive a política do que aprendeu nas fases anteriores. Segundo, KL anchor mais agressivo no 20x20, mantendo λ alto durante toda a fase 20x20 para forçar o agente a ficar próximo ao BC e não derivar. Terceiro, residual policy real (não só inferência), em que a output do PPO seja interpretada como ajuste sobre o frontier (Silver et al. 2018) — mais engineering mas com chão duro garantido em 100% solvable. Algoritmos mais recentes como DreamerV3 (world model) ou MuZero (planning) lidam melhor com long-horizon mas o compute fica fora do orçamento doméstico.
+Como trabalhos futuros, três direções valem investigação. Primeiro, treinar `maskable_v3` ou `maskable_bc_kl` direto no 20x20 sem curriculum, hipotetizando que o curriculum 5 → 10 → 20 do PPO derive a política do que aprendeu nas fases anteriores. Segundo, KL anchor mais agressivo no 20x20, mantendo λ alto durante toda a fase 20x20 para forçar o agente a ficar próximo ao BC e não derivar. Terceiro, treinar com policy residual real, em que a output do PPO seja interpretada como ajuste sobre o frontier no próprio loop de RL (Silver et al. 2018) — não só misturar PPO + frontier na inferência como faz o experimento do Apêndice. Mais engineering mas com chão duro garantido em 100% solucionáveis. Algoritmos mais recentes como DreamerV3 (world model) ou MuZero (planning) lidam melhor com long-horizon mas o compute fica fora do orçamento doméstico.
 
 ## Apêndice: experimento híbrido (fora do escopo de RL puro)
 
