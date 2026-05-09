@@ -16,7 +16,7 @@ A APS pede uma estratégia que faça um agente PPO treinado no problema de Cover
 | Término | todas as células livres visitadas, ou `max_steps` excedido |
 | Observação | parcial: o agente vê só a vizinhança 3x3 (codificada como 0 = livre, 1 = parede ou obstáculo, 2 = visitada) |
 
-A observabilidade parcial é o ponto da APS. O agente nunca tem acesso ao mapa completo, então a política precisa lidar com a incerteza sobre o que existe além da janela. As regras do enunciado permitem aumentar essa janela para 5x5 (que apliquei nas configs `curriculum_enriched`, `mapcnn_bc_pbrs`, `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs`) e modificar o reward function (que apliquei em `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs`). Tudo o mais — em particular a obrigatoriedade de a estratégia ser baseada em RL — segue como no original.
+A observabilidade parcial é o ponto da APS. O agente nunca tem acesso ao mapa completo, então a política precisa lidar com a incerteza sobre o que existe além da janela. As regras do enunciado permitem aumentar essa janela (apliquei em `curriculum_enriched`, `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs`, todas com janela 5x5; `mapcnn_bc_pbrs` substitui a janela por um mapa egocêntrico 39×39 acumulado) e modificar o reward function (apliquei em `maskable_v3`, `maskable_bc_kl` e `maskable_frontier_pbrs`). Tudo o mais — em particular a obrigatoriedade de a estratégia ser baseada em RL — segue como no original.
 
 | Tamanho | Obstáculos | `max_steps` |
 |---|---|---|
